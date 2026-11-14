@@ -769,12 +769,26 @@ class CTXMusicView(discord.ui.LayoutView):
         error: Exception,
         item: discord.ui.Item,
     ) -> None:
+        if isinstance(error, discord.HTTPException) and error.code in {10062, 40060}:
+            logger.warning(
+                "Music panel interaction expired before it could be acknowledged"
+            )
+            return
+
         logger.error("Music panel interaction failed", exc_info=error)
         message = "CTX Music no pudo completar esa acción."
-        if interaction.response.is_done():
-            await interaction.followup.send(message, ephemeral=True)
-        else:
-            await interaction.response.send_message(message, ephemeral=True)
+        try:
+            if interaction.response.is_done():
+                await interaction.followup.send(message, ephemeral=True)
+            else:
+                await interaction.response.send_message(message, ephemeral=True)
+        except discord.HTTPException as response_error:
+            if response_error.code not in {10062, 40060}:
+                raise
+            logger.warning(
+                "Music panel error response could not be delivered because the "
+                "interaction expired"
+            )
 
     async def _pause_resume(self, interaction: discord.Interaction) -> None:
         if not await self._require_control(interaction):

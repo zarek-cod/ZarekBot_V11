@@ -309,6 +309,29 @@ async def test_refresh_button_does_not_override_discord_internal_refresh(monkeyp
 
 
 @pytest.mark.asyncio
+async def test_expired_panel_interaction_does_not_raise_a_second_response_error():
+    view = CTXMusicView(12017)
+    response_attempts = []
+
+    class FakeResponse:
+        def is_done(self):
+            return False
+
+        async def send_message(self, *args, **kwargs):
+            response_attempts.append((args, kwargs))
+
+    interaction = SimpleNamespace(response=FakeResponse())
+    expired = discord.NotFound(
+        SimpleNamespace(status=404, reason="Not Found"),
+        {"code": 10062, "message": "Unknown interaction"},
+    )
+
+    await view.on_error(interaction, expired, view.refresh_button)
+
+    assert response_attempts == []
+
+
+@pytest.mark.asyncio
 async def test_panel_refresh_burst_is_coalesced_and_rate_limited(
     monkeypatch, tmp_path
 ):
