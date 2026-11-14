@@ -299,6 +299,7 @@ class MusicPanelRegistry:
         self._pending_notices: dict[int, str | None] = {}
         self._pending_requested_at: dict[int, float] = {}
         self._last_edits: dict[int, float] = {}
+        self._last_presentations: dict[int, PlayerPresentation] = {}
         self._panel_locks: dict[int, asyncio.Lock] = {}
         self._progress_task: asyncio.Task | None = None
         self._restored = False
@@ -365,6 +366,7 @@ class MusicPanelRegistry:
                 if message is None:
                     self.references.pop(guild_id, None)
                     self._messages.pop(guild_id, None)
+                    self._last_presentations.pop(guild_id, None)
                     changed = True
                     continue
                 view = CTXMusicView(guild_id)
@@ -378,6 +380,7 @@ class MusicPanelRegistry:
                     continue
                 self._messages[guild_id] = message
                 self._last_edits[guild_id] = time.monotonic()
+                self._last_presentations[guild_id] = view.presentation
         if changed:
             self._save()
         self.start_progress_updates()
@@ -394,14 +397,18 @@ class MusicPanelRegistry:
             if ref is not None:
                 message = self._messages.get(guild_id) or await self._fetch_message(ref)
                 if message is not None:
-                    message = await _edit_panel_message(
-                        message, guild_id, notice=notice
-                    )
+                    view = CTXMusicView(guild_id, notice=notice)
+                    if self._last_presentations.get(guild_id) != view.presentation:
+                        message = await _edit_panel_message(
+                            message, guild_id, view=view
+                        )
+                        self._last_edits[guild_id] = time.monotonic()
                     self._messages[guild_id] = message
-                    self._last_edits[guild_id] = time.monotonic()
+                    self._last_presentations[guild_id] = view.presentation
                     return message, False
                 self.references.pop(guild_id, None)
                 self._messages.pop(guild_id, None)
+                self._last_presentations.pop(guild_id, None)
 
             view = CTXMusicView(guild_id, notice=notice)
             message = await channel.send(view=view)
@@ -412,6 +419,7 @@ class MusicPanelRegistry:
             )
             self._messages[guild_id] = message
             self._last_edits[guild_id] = time.monotonic()
+            self._last_presentations[guild_id] = view.presentation
             self._save()
             return message, True
 
@@ -424,16 +432,22 @@ class MusicPanelRegistry:
             if message is None:
                 self.references.pop(guild_id, None)
                 self._messages.pop(guild_id, None)
+                self._last_presentations.pop(guild_id, None)
                 self._save()
                 return False
             try:
-                message = await _edit_panel_message(message, guild_id, notice=notice)
+                view = CTXMusicView(guild_id, notice=notice)
+                if self._last_presentations.get(guild_id) == view.presentation:
+                    return True
+                message = await _edit_panel_message(message, guild_id, view=view)
                 self._messages[guild_id] = message
                 self._last_edits[guild_id] = time.monotonic()
+                self._last_presentations[guild_id] = view.presentation
                 return True
             except (discord.NotFound, discord.Forbidden):
                 self.references.pop(guild_id, None)
                 self._messages.pop(guild_id, None)
+                self._last_presentations.pop(guild_id, None)
                 self._save()
                 return False
             except discord.HTTPException:
@@ -536,6 +550,7 @@ class MusicPanelRegistry:
         self._pending_updates.clear()
         self._pending_notices.clear()
         self._pending_requested_at.clear()
+        self._last_presentations.clear()
         if self._progress_task is not None:
             self._progress_task.cancel()
             self._progress_task = None

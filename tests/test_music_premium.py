@@ -348,6 +348,38 @@ async def test_panel_refresh_burst_is_coalesced_and_rate_limited(
     assert "latest" in rendered[0][1].notice_block
 
 
+@pytest.mark.asyncio
+async def test_identical_panel_refresh_skips_redundant_discord_edit(
+    monkeypatch, tmp_path
+):
+    guild_id = 12016
+    monkeypatch.setattr(panel_module, "PANEL_STORE", tmp_path / "panels.json")
+    registry = MusicPanelRegistry()
+    registry._save = lambda: None
+    registry.references[guild_id] = PanelReference(guild_id, 88, 99)
+    rendered = []
+
+    class FakeMessage:
+        flags = SimpleNamespace(components_v2=True)
+
+        async def edit(self, **kwargs):
+            rendered.append(kwargs["view"].presentation)
+            return self
+
+    registry._messages[guild_id] = FakeMessage()
+    session = music_session_manager.get_session(guild_id)
+    session.state.volume = 70
+
+    assert await registry.refresh(guild_id, notice="Panel sincronizado.")
+    assert await registry.refresh(guild_id, notice="Panel sincronizado.")
+    assert len(rendered) == 1
+
+    session.state.volume = 60
+    assert await registry.refresh(guild_id, notice="Panel sincronizado.")
+    assert len(rendered) == 2
+    assert rendered[-1].metadata_block != rendered[0].metadata_block
+
+
 def test_play_confirmation_is_compact_and_links_the_single_panel():
     track = premium_track(12007, "Fly Love — Jamie Foxx")
     result = PlayRequestResult(
